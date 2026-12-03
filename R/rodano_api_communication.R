@@ -5,7 +5,7 @@
 #' @importFrom getPass getPass
 NULL
 
-.get_with_retries <- function(url, auth = NULL, maxAttempts = 5, operation = "Request") {
+.get_with_retries <- function(url, auth = NULL, maxAttempts = 5, operation = "Request", query = NULL) {
   maxAttempts <- suppressWarnings(as.integer(maxAttempts)[1])
   if (is.na(maxAttempts) || maxAttempts < 1) {
     warning(sprintf("%s failed: maxAttempts must be a positive integer.", operation))
@@ -20,6 +20,9 @@ NULL
     request <- list(url = url)
     if (!is.null(auth)) {
       request$config <- auth
+    }
+    if (!is.null(query)) {
+      request$query <- query
     }
 
     last_response <- tryCatch(
@@ -241,6 +244,94 @@ get_connected_user_dto <- function(urlBase, auth) {
     auth = auth,
     maxAttempts = 1,
     operation = "Connected user retrieval"
+  )
+
+  if (is.null(resp)) {
+    return(NULL)
+  }
+
+  httr::content(resp, encoding = "UTF-8")
+}
+
+#' Retrieve root scopes of the connected actor
+#'
+#' Retrieves the root scopes accessible to the currently authenticated actor.
+#'
+#' @param urlBase Character. The base URL to the platform's API.
+#' @param auth An authentication object created by \code{\link{create_authentication}}.
+#'
+#' @return A list containing the actor's root scope DTOs, or \code{NULL} with a
+#'   warning if retrieval fails.
+#'
+#' @export
+get_root_scopes <- function(urlBase, auth) {
+  resp <- .get_with_retries(
+    sprintf("%s/me/root-scopes", urlBase),
+    auth = auth,
+    maxAttempts = 1,
+    operation = "Root scopes retrieval"
+  )
+
+  if (is.null(resp)) {
+    return(NULL)
+  }
+
+  httr::content(resp, encoding = "UTF-8")
+}
+
+#' Retrieve scopes of the connected actor
+#'
+#' Retrieves scopes accessible to the currently authenticated actor. Access can
+#' optionally be restricted by a feature, a required right, and scope models.
+#'
+#' @param urlBase Character. The base URL to the platform's API.
+#' @param auth An authentication object created by \code{\link{create_authentication}}.
+#' @param feature Character or NULL. Feature ID that the actor must have on the
+#'   scope.
+#' @param rightEntity Character or NULL. Entity on which the required right
+#'   applies.
+#' @param rightId Character or NULL. ID of the entity on which the required
+#'   right applies.
+#' @param right Character or NULL. Required right.
+#' @param scopeModelIds Character vector or NULL. Scope model IDs to return.
+#' @param maxAttempts Integer. Maximum number of retry attempts in case of
+#'   failure (default: 1).
+#'
+#' @return A list containing the actor's scope DTOs, or \code{NULL} with a
+#'   warning if retrieval fails.
+#'
+#' @export
+get_scopes <- function(urlBase, auth, feature = NULL, rightEntity = NULL,
+                       rightId = NULL, right = NULL, scopeModelIds = NULL,
+                       maxAttempts = 1) {
+  query <- Filter(
+    Negate(is.null),
+    list(
+      feature = feature,
+      rightEntity = rightEntity,
+      rightId = rightId,
+      right = right
+    )
+  )
+  if (!is.null(scopeModelIds) && length(scopeModelIds) > 0) {
+    query <- c(
+      query,
+      setNames(
+        as.list(scopeModelIds),
+        rep("scopeModelIds", length(scopeModelIds))
+      )
+    )
+  }
+  if (length(query) == 0) {
+    query <- NULL
+  }
+
+  resp <- .get_with_retries(
+    sprintf("%s/me/scopes", urlBase),
+    auth = auth,
+    maxAttempts = maxAttempts,
+    operation = "Scopes retrieval",
+    query = query
   )
 
   if (is.null(resp)) {
@@ -544,14 +635,14 @@ get_extract <- function(urlBase, auth, expName, maxAttempts = 5, guessMax = -1, 
     na = character(),
     encoding = "UTF-8"
   )
-  
+
   # If as_character is TRUE, read all columns as character; otherwise use guessMax
   if (as_character) {
     content_args$col_types <- readr::cols(.default = readr::col_character())
   } else {
     content_args$guess_max <- guessMax
   }
-  
+
   cont <- do.call(httr::content, c(list(x = getRes), content_args))
   df <- as.data.frame(cont)
 
@@ -561,38 +652,53 @@ get_extract <- function(urlBase, auth, expName, maxAttempts = 5, guessMax = -1, 
 # Internal function to get available parent scopes
 # Not exported - used by get_extract_resilient
 get_available_parents <- function(urlBase, auth, childScopeModelId = "PATIENT", right = "READ", maxAttempts = 5) {
-  # Retrieve available parent scopes based on child scope model and access rights
-  # For example, childScopeModelId="PATIENT" returns CENTER parents where user has read access
-  scopeAddress <- sprintf(
-    "%s/scopes/relations/available-parents?right=%s&scopeModelId=%s",
+  config <- get_config(
     urlBase,
-    right,
-    childScopeModelId
+    auth,
+    maxAttempts = maxAttempts
   )
-
-  getRes <- .get_with_retries(
-    scopeAddress,
-    auth = auth,
-    maxAttempts = maxAttempts,
-    operation = "Parent scope list retrieval"
-  )
-  if (is.null(getRes)) {
+  if (is.null(config)) {
     return(NULL)
   }
 
-  # Parse JSON response
-  cont <- httr::content(getRes, as = "parsed", encoding = "UTF-8")
+  childScopeModel <- Filter(
+    function(scopeModel) {
+      identical(scopeModel$id, childScopeModelId)
+    },
+    config$scopeModels
+  )
+  if (length(childScopeModel) == 0) {
+    warning("Unknown childScopeModelId: ", childScopeModelId)
+    return(NULL)
+  }
 
-  # Extract scope PKs from the response
-  # Response is an array of scope objects, each with a 'pk' field
-  if (is.list(cont) && length(cont) > 0) {
-    scope_pks <- sapply(cont, function(x) {
-      if (is.list(x) && !is.null(x$pk)) {
+  parentScopeModelIds <- childScopeModel[[1]]$parentIds
+  if (length(parentScopeModelIds) == 0) {
+    warning("No parent scope models found for childScopeModelId: ", childScopeModelId)
+    return(integer(0))
+  }
+
+  scopes <- get_scopes(
+    urlBase,
+    auth,
+    rightEntity = "SCOPE_MODEL",
+    rightId = childScopeModelId,
+    right = right,
+    scopeModelIds = parentScopeModelIds,
+    maxAttempts = maxAttempts
+  )
+  if (is.null(scopes)) {
+    return(NULL)
+  }
+
+  if (is.list(scopes) && length(scopes) > 0) {
+    scope_pks <- lapply(scopes, function(x) {
+      if (is.list(x) && !is.null(x$pk) && !isTRUE(x$virtual)) {
         return(as.integer(x$pk))
       }
       return(NULL)
     })
-    scope_pks <- unlist(scope_pks[!sapply(scope_pks, is.null)])
+    scope_pks <- unlist(scope_pks[!vapply(scope_pks, is.null, logical(1))], use.names = FALSE)
   } else {
     scope_pks <- integer(0)
   }

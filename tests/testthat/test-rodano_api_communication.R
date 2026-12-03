@@ -63,6 +63,117 @@ test_that("get_connected_user_dto returns the DTO for a successful response", {
   expect_equal(result$name, "Test user")
 })
 
+test_that("get_root_scopes returns NULL for an unsuccessful response", {
+  api_base <- "mock-api"
+  local_mocked_bindings(
+    GET = function(...) list(status_code = 403),
+    .package = "httr"
+  )
+
+  expect_warning(
+    result <- get_root_scopes(api_base, NULL),
+    "Root scopes retrieval failed"
+  )
+  expect_null(result)
+})
+
+test_that("get_root_scopes returns the scopes for a successful response", {
+  api_base <- "mock-api"
+  local_mocked_bindings(
+    GET = function(...) list(status_code = 200),
+    content = function(...) list(
+      list(pk = 1, id = "ROOT"),
+      list(pk = 2, id = "OTHER")
+    ),
+    .package = "httr"
+  )
+
+  result <- get_root_scopes(api_base, NULL)
+
+  expect_length(result, 2)
+  expect_equal(result[[1]]$id, "ROOT")
+})
+
+test_that("get_scopes sends optional filters and returns scopes", {
+  api_base <- "mock-api"
+  received_query <- NULL
+  local_mocked_bindings(
+    GET = function(url, config = NULL, query = NULL) {
+      received_query <<- query
+      list(status_code = 200)
+    },
+    content = function(...) list(list(pk = 1, id = "CENTER")),
+    .package = "httr"
+  )
+
+  result <- get_scopes(
+    api_base,
+    NULL,
+    feature = "EXPORT",
+    scopeModelIds = c("COUNTRY", "CENTER")
+  )
+
+  expect_equal(received_query$feature, "EXPORT")
+  expect_equal(
+    unname(unlist(received_query[names(received_query) == "scopeModelIds"])),
+    c("COUNTRY", "CENTER")
+  )
+  expect_false("right" %in% names(received_query))
+  expect_equal(result[[1]]$id, "CENTER")
+})
+
+test_that("get_scopes returns NULL for an unsuccessful response", {
+  api_base <- "mock-api"
+  local_mocked_bindings(
+    GET = function(...) list(status_code = 400),
+    .package = "httr"
+  )
+
+  expect_warning(
+    result <- get_scopes(api_base, NULL, right = "READ"),
+    "Scopes retrieval failed"
+  )
+  expect_null(result)
+})
+
+test_that("get_available_parents uses the maintained me scopes endpoint", {
+  received_arguments <- NULL
+  local_mocked_bindings(
+    get_config = function(...) {
+      list(
+        scopeModels = list(
+          list(id = "PATIENT", parentIds = list("CENTER", "COHORT")),
+          list(id = "CENTER", parentIds = list("COUNTRY"))
+        )
+      )
+    },
+    get_scopes = function(..., scopeModelIds) {
+      received_arguments <<- list(...)
+      received_arguments$scopeModelIds <<- unlist(scopeModelIds)
+      list(
+        list(pk = 10, modelId = "CENTER"),
+        list(pk = 20, modelId = "COHORT")
+      )
+    },
+    .package = "rodano"
+  )
+
+  result <- get_available_parents(
+    "mock-api",
+    NULL,
+    childScopeModelId = "PATIENT",
+    right = "READ",
+    maxAttempts = 3
+  )
+
+  expect_equal(result, c(10L, 20L))
+  expect_equal(received_arguments$rightEntity, "SCOPE_MODEL")
+  expect_equal(received_arguments$rightId, "PATIENT")
+  expect_equal(received_arguments$right, "READ")
+  expect_equal(received_arguments$scopeModelIds, c("CENTER", "COHORT"))
+  expect_equal(received_arguments$maxAttempts, 3)
+})
+
 test_that("get_extract returns NULL after retryable request failures", {
   api_base <- "mock-api"
   local_mocked_bindings(
