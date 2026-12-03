@@ -54,9 +54,9 @@ jobs:
         run: |
           R -e "renv::install('.', rebuild = TRUE, dependencies = FALSE, prompt = FALSE)"
       
-      #- name: Run linting
-      #   run: |
-      #     R --vanilla -e "if (require('lintr')) lintr::lint_package()" || true
+      - name: Run linting
+        run: |
+          R --vanilla -e "if (require('lintr')) lintr::lint_package()" || true
       
       - name: Run tests
         env:

@@ -1985,7 +1985,7 @@ remove_edc_multiple <- function(df, datasetId, atComment, urlBase, auth, verb = 
 #' @return A list of response objects from the workflow initialization.
 #'
 #' @export
-trigger_action_workflow_on_field <- function(df, workflow, action, fieldID, context, urlBase, auth, verb = 0, scopeModel = "PATIENT") {
+trigger_action_workflow_on_field <- function(df, workflow, action, fieldID, context, urlBase, auth, verb = 0, scopeModel = "PATIENT") { #nolint
   # TODO check what to put in the header
   headAT <- create_at_header(context)
   # Urls
