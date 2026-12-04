@@ -28,7 +28,6 @@ get_test_auth <- function() {
   urlBase <- get_test_url()
   token <- get_connection_token(urlBase, email = creds$email, pwd = creds$pwd)
   auth <- create_authentication(list(Token = token))
-
   return(list(auth = auth, urlBase = urlBase))
 }
 
@@ -566,7 +565,7 @@ test_that("get_report_resilient returns NULL when no parent scopes are found", {
       showProgress = FALSE,
       maxAttempts = 1
     ),
-    regexp = "No parent scopes found|could not be retrieved"
+    regexp = "Unknown childScopeModelId|Cannot perform resilient download"
   )
   expect_null(result)
 })

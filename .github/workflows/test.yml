@@ -6,9 +6,6 @@ on:
   pull_request:
     branches: [ main, dev ]
 
-env:
-  RODANO_VERSION: latest
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -29,43 +26,14 @@ jobs:
         ports:
           - 3306:3306
 
-      rodano-backend:
-        image: ghcr.io/rodano/backend:latest
-        options: >-
-          -e SPRING_PROFILES_ACTIVE=api
-          -e RODANO_DATABASE_HOST=mariadb
-          -e RODANO_DATABASE_PORT=3306
-          -e RODANO_DATABASE_NAME=rodano
-          -e RODANO_ENVIRONMENT=VAL
-          -e SPRING_DATASOURCE_USERNAME=root
-          -e SPRING_DATASOURCE_PASSWORD=root
-          -e SPRING_DATASOURCE_URL=jdbc:mariadb://mariadb:3306/rodano
-          -e SPRING_MAIL_HOST=localhost
-          -e SPRING_MAIL_PORT=25
-          -e LOGGING_LEVEL_CH_RODANO_CORE=INFO
-          -e JVM_OPTS=-Xmx512M\ -XX:+ExitOnOutOfMemoryError
-          --health-cmd="curl --fail --silent http://localhost:8080/administration/is-online"
-          --health-interval=10s
-          --health-timeout=10s
-          --health-start-period=30s
-          --health-retries=5
-        ports:
-          - 8080:8080
-    
-    container:
-      image: rocker/shiny:4.5.3
-    
     steps:
       - uses: actions/checkout@v4
-      
-      - name: Wait for MariaDB to be ready
-        run: |
-          until mysqladmin ping -h 127.0.0.1 -u root -proot --silent; do
-            echo "Waiting for MariaDB..."
-            sleep 2
-          done
-          echo "MariaDB is ready"
-      
+
+      - name: Set up R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.5.3"
+
       - name: Initialize database with test data
         run: |
           docker run --rm \
@@ -76,11 +44,30 @@ jobs:
             -e RODANO_DATABASE_NAME=rodano \
             -e SPRING_DATASOURCE_USERNAME=root \
             -e SPRING_DATASOURCE_PASSWORD=root \
-            -e SPRING_DATASOURCE_URL="jdbc:mariadb://127.0.0.1:3306/rodano" \
+            -e SPRING_DATASOURCE_URL="jdbc:mariadb://127.0.0.1:3306/rodano?allowMultiQueries=true" \
             -e "JAVA_TOOL_OPTIONS=-Drodano.init.with-data=true" \
-            ghcr.io/rodano/backend:${{ env.RODANO_VERSION }}
+            ghcr.io/rodano/backend:${{ vars.RODANO_VERSION || 'dev' }}
           echo "Database initialized with test data"
-      
+
+      - name: Start Rodano Backend
+        run: |
+          docker run --detach \
+            --name rodano-backend \
+            --network host \
+            -e SPRING_PROFILES_ACTIVE=api \
+            -e RODANO_DATABASE_HOST=127.0.0.1 \
+            -e RODANO_DATABASE_PORT=3306 \
+            -e RODANO_DATABASE_NAME=rodano \
+            -e RODANO_ENVIRONMENT=VAL \
+            -e SPRING_DATASOURCE_USERNAME=root \
+            -e SPRING_DATASOURCE_PASSWORD=root \
+            -e SPRING_DATASOURCE_URL="jdbc:mariadb://127.0.0.1:3306/rodano?allowMultiQueries=true" \
+            -e SPRING_MAIL_HOST=localhost \
+            -e SPRING_MAIL_PORT=25 \
+            -e LOGGING_LEVEL_CH_RODANO_CORE=INFO \
+            -e JVM_OPTS="-Xmx512M -XX:+ExitOnOutOfMemoryError" \
+            ghcr.io/rodano/backend:${{ vars.RODANO_VERSION || 'dev' }}
+
       - name: Wait for Rodano Backend to be ready
         run: |
           max_attempts=30
@@ -95,12 +82,13 @@ jobs:
             attempt=$((attempt+1))
           done
           echo "Rodano Backend failed to start"
+          docker logs rodano-backend
           exit 1
       
       - name: Install system dependencies
         run: |
-          apt-get update
-          apt-get install -y \
+          sudo apt-get update
+          sudo apt-get install -y \
             libcurl4-openssl-dev \
             libssl-dev \
             libxml2-dev \
@@ -153,6 +141,10 @@ jobs:
           library(testthat)
           test_local(reporter = 'progress', load_package = 'installed')
           "
+
+      - name: Stop Rodano Backend
+        if: always()
+        run: docker rm --force rodano-backend
       
       # - name: Upload test reports
       #   if: always()

@@ -28,16 +28,16 @@ get_test_credentials <- function() {
 
 # Get test dataset name for extract tests
 get_test_dataset <- function() {
-  return("DEMOGRAPHICS")
+  return("PATIENT_DOCUMENTATION")
 }
 
 get_test_big_dataset <- function() {
-  return("MSQOL_54")
+  return("SF_36")
 }
 
 # Get test report name for report tests
 get_test_report <- function() {
-  return("ENROLLMENT_STATUS")
+  return("ENROLLMENT")
 }
 
 get_test_big_report <- function() {
