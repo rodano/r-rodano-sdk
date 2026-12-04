@@ -6,16 +6,96 @@ on:
   pull_request:
     branches: [ main, dev ]
 
+env:
+  RODANO_VERSION: latest
+
 jobs:
   test:
     runs-on: ubuntu-latest
     environment: Tests
+    
+    services:
+      mariadb:
+        image: mariadb:13.0
+        options: >-
+          -e MARIADB_ROOT_PASSWORD=root
+          -e MARIADB_DATABASE=rodano
+          -e MARIADB_AUTO_UPGRADE=true
+          --health-cmd="healthcheck.sh --su-mysql --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=30s
+          --health-start-period=10s
+          --health-retries=5
+        ports:
+          - 3306:3306
+
+      rodano-backend:
+        image: ghcr.io/rodano/backend:latest
+        options: >-
+          -e SPRING_PROFILES_ACTIVE=api
+          -e RODANO_DATABASE_HOST=mariadb
+          -e RODANO_DATABASE_PORT=3306
+          -e RODANO_DATABASE_NAME=rodano
+          -e RODANO_ENVIRONMENT=VAL
+          -e SPRING_DATASOURCE_USERNAME=root
+          -e SPRING_DATASOURCE_PASSWORD=root
+          -e SPRING_DATASOURCE_URL=jdbc:mariadb://mariadb:3306/rodano
+          -e SPRING_MAIL_HOST=localhost
+          -e SPRING_MAIL_PORT=25
+          -e LOGGING_LEVEL_CH_RODANO_CORE=INFO
+          -e JVM_OPTS=-Xmx512M\ -XX:+ExitOnOutOfMemoryError
+          --health-cmd="curl --fail --silent http://localhost:8080/administration/is-online"
+          --health-interval=10s
+          --health-timeout=10s
+          --health-start-period=30s
+          --health-retries=5
+        ports:
+          - 8080:8080
     
     container:
       image: rocker/shiny:4.5.3
     
     steps:
       - uses: actions/checkout@v4
+      
+      - name: Wait for MariaDB to be ready
+        run: |
+          until mysqladmin ping -h 127.0.0.1 -u root -proot --silent; do
+            echo "Waiting for MariaDB..."
+            sleep 2
+          done
+          echo "MariaDB is ready"
+      
+      - name: Initialize database with test data
+        run: |
+          docker run --rm \
+            --network host \
+            -e SPRING_PROFILES_ACTIVE=database \
+            -e RODANO_DATABASE_HOST=127.0.0.1 \
+            -e RODANO_DATABASE_PORT=3306 \
+            -e RODANO_DATABASE_NAME=rodano \
+            -e SPRING_DATASOURCE_USERNAME=root \
+            -e SPRING_DATASOURCE_PASSWORD=root \
+            -e SPRING_DATASOURCE_URL="jdbc:mariadb://127.0.0.1:3306/rodano" \
+            -e "JAVA_TOOL_OPTIONS=-Drodano.init.with-data=true" \
+            ghcr.io/rodano/backend:${{ env.RODANO_VERSION }}
+          echo "Database initialized with test data"
+      
+      - name: Wait for Rodano Backend to be ready
+        run: |
+          max_attempts=30
+          attempt=0
+          while [ $attempt -lt $max_attempts ]; do
+            if curl -f -s http://127.0.0.1:8080/administration/is-online 2>/dev/null | grep -q "study is up"; then
+              echo "Rodano Backend is ready"
+              exit 0
+            fi
+            echo "Waiting for Rodano Backend (attempt $((attempt+1))/$max_attempts)..."
+            sleep 2
+            attempt=$((attempt+1))
+          done
+          echo "Rodano Backend failed to start"
+          exit 1
       
       - name: Install system dependencies
         run: |
@@ -61,12 +141,12 @@ jobs:
       
       - name: Run tests
         env:
-          RODANO_API_URL: ${{ vars.RODANO_API_URL }}
+          RODANO_API_URL: http://127.0.0.1:8080
           RODANO_EMAIL: ${{ vars.RODANO_EMAIL }}
           RODANO_PASSWORD: ${{ secrets.RODANO_PASSWORD }}
         run: |
           R -e "
-          Sys.setenv(RODANO_API_URL = Sys.getenv('RODANO_API_URL'))
+          Sys.setenv(RODANO_API_URL = 'http://127.0.0.1:8080')
           Sys.setenv(RODANO_EMAIL = Sys.getenv('RODANO_EMAIL'))
           Sys.setenv(RODANO_PASSWORD = Sys.getenv('RODANO_PASSWORD'))
           if (!require('testthat')) install.packages('testthat')
