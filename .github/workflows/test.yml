@@ -130,8 +130,8 @@ jobs:
       - name: Run tests
         env:
           RODANO_API_URL: http://127.0.0.1:8080
-          RODANO_EMAIL: ${{ vars.RODANO_EMAIL }}
-          RODANO_PASSWORD: ${{ secrets.RODANO_PASSWORD }}
+          RODANO_EMAIL: test@rodano.ch
+          RODANO_PASSWORD: Password1!
         run: |
           R -e "
           Sys.setenv(RODANO_API_URL = 'http://127.0.0.1:8080')
