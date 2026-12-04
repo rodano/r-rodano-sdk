@@ -23,7 +23,7 @@ jobs:
       image: rocker/shiny:4.5.3
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Read package metadata
         id: metadata
